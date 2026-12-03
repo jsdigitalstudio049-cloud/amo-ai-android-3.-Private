@@ -3,12 +3,20 @@ name: Build AMO AI APK
 on:
   push:
     branches: [main]
+    paths:
+      - 'MainActivity.java'
+      - '.github/workflows/build.yml'
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -22,7 +30,7 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Create AMO AI project files
+      - name: Create project
         run: |
           mkdir -p app/src/main/java/com/amoai/app
           mkdir -p app/src/main/res/drawable-nodpi
@@ -56,8 +64,8 @@ jobs:
                   applicationId 'com.amoai.app'
                   minSdk 24
                   targetSdk 34
-                  versionCode 3
-                  versionName '0.3'
+                  versionCode 5
+                  versionName '0.5'
                   buildConfigField 'String', 'GEMINI_KEY', '"' + (System.getenv('GEMINI_API_KEY') ?: '') + '"'
               }
               buildFeatures {
@@ -70,292 +78,8 @@ jobs:
           }
           EOF
 
-          cat > app/src/main/AndroidManifest.xml <<'EOF'
-          <?xml version="1.0" encoding="utf-8"?>
-          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-              <uses-permission android:name="android.permission.RECORD_AUDIO" />
-              <uses-permission android:name="android.permission.INTERNET" />
-              <queries>
-                  <package android:name="com.whatsapp" />
-                  <package android:name="com.facebook.katana" />
-                  <intent>
-                      <action android:name="android.speech.RecognitionService" />
-                  </intent>
-                  <intent>
-                      <action android:name="android.intent.action.TTS_SERVICE" />
-                  </intent>
-              </queries>
-              <application
-                  android:label="AMO AI"
-                  android:icon="@drawable/ic_amo"
-                  android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
-                  <activity
-                      android:name=".MainActivity"
-                      android:exported="true">
-                      <intent-filter>
-                          <action android:name="android.intent.action.MAIN" />
-                          <category android:name="android.intent.category.LAUNCHER" />
-                      </intent-filter>
-                  </activity>
-              </application>
-          </manifest>
-          EOF
-
-          cat > app/src/main/java/com/amoai/app/MainActivity.java <<'EOF'
-          package com.amoai.app;
-
-          import android.Manifest;
-          import android.app.Activity;
-          import android.content.Intent;
-          import android.content.pm.PackageManager;
-          import android.graphics.Color;
-          import android.os.Bundle;
-          import android.speech.RecognitionListener;
-          import android.speech.RecognizerIntent;
-          import android.speech.SpeechRecognizer;
-          import android.speech.tts.TextToSpeech;
-          import android.view.Gravity;
-          import android.view.View;
-          import android.widget.Button;
-          import android.widget.ImageView;
-          import android.widget.LinearLayout;
-          import android.widget.TextView;
-          import java.io.InputStream;
-          import java.io.OutputStream;
-          import java.net.HttpURLConnection;
-          import java.net.URL;
-          import java.util.ArrayList;
-          import java.util.Locale;
-          import java.util.Scanner;
-          import org.json.JSONArray;
-          import org.json.JSONObject;
-
-          public class MainActivity extends Activity implements TextToSpeech.OnInitListener {
-
-              private static final String SYSTEM =
-                      "تم AMO AI ہو، ایک اردو آواز والی ذاتی اسسٹنٹ۔ تمہیں امان اللہ ہالو نے بنایا ہے۔ "
-                      + "ہمیشہ آسان اردو میں مختصر جواب دو، زیادہ سے زیادہ دو تین جملے۔ "
-                      + "کوئی ستارہ، ہیش یا فارمیٹنگ استعمال نہ کرو، صرف سادہ جملے۔";
-
-              private TextView status, heard;
-              private Button mic;
-              private SpeechRecognizer recognizer;
-              private TextToSpeech tts;
-              private boolean ttsReady = false;
-
-              @Override
-              protected void onCreate(Bundle b) {
-                  super.onCreate(b);
-
-                  LinearLayout root = new LinearLayout(this);
-                  root.setOrientation(LinearLayout.VERTICAL);
-                  root.setGravity(Gravity.CENTER);
-                  root.setPadding(48, 48, 48, 48);
-                  root.setBackgroundColor(Color.parseColor("#0B1220"));
-
-                  ImageView logo = new ImageView(this);
-                  logo.setImageResource(R.drawable.ic_amo);
-                  LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(420, 420);
-                  lp.bottomMargin = 24;
-                  logo.setLayoutParams(lp);
-
-                  status = new TextView(this);
-                  status.setText("مائک دبائیں اور بولیں");
-                  status.setTextSize(18);
-                  status.setTextColor(Color.WHITE);
-                  status.setGravity(Gravity.CENTER);
-                  status.setPadding(0, 40, 0, 40);
-
-                  mic = new Button(this);
-                  mic.setText("🎤 بولیں");
-                  mic.setTextSize(22);
-
-                  heard = new TextView(this);
-                  heard.setTextSize(18);
-                  heard.setTextColor(Color.parseColor("#B0BEC5"));
-                  heard.setGravity(Gravity.CENTER);
-                  heard.setPadding(0, 40, 0, 0);
-
-                  root.addView(logo);
-                  root.addView(status);
-                  root.addView(mic);
-                  root.addView(heard);
-                  setContentView(root);
-
-                  tts = new TextToSpeech(this, this);
-
-                  mic.setOnClickListener(new View.OnClickListener() {
-                      @Override
-                      public void onClick(View v) {
-                          if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
-                                  != PackageManager.PERMISSION_GRANTED) {
-                              requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 1);
-                          } else {
-                              startListening();
-                          }
-                      }
-                  });
-              }
-
-              @Override
-              public void onInit(int s) {
-                  if (s == TextToSpeech.SUCCESS) {
-                      int r = tts.setLanguage(new Locale("ur", "PK"));
-                      ttsReady = (r != TextToSpeech.LANG_MISSING_DATA
-                              && r != TextToSpeech.LANG_NOT_SUPPORTED);
-                      if (!ttsReady) {
-                          status.setText("اردو آواز فون میں موجود نہیں (Google TTS میں اردو انسٹال کریں)");
-                      }
-                  }
-              }
-
-              @Override
-              public void onRequestPermissionsResult(int code, String[] p, int[] r) {
-                  super.onRequestPermissionsResult(code, p, r);
-                  if (r.length > 0 && r[0] == PackageManager.PERMISSION_GRANTED) {
-                      startListening();
-                  } else {
-                      status.setText("مائک کی اجازت ضروری ہے");
-                  }
-              }
-
-              private void startListening() {
-                  if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-                      status.setText("اس فون میں آواز پہچاننے کی سروس موجود نہیں");
-                      return;
-                  }
-                  if (recognizer != null) recognizer.destroy();
-                  recognizer = SpeechRecognizer.createSpeechRecognizer(this);
-                  recognizer.setRecognitionListener(new RecognitionListener() {
-                      public void onReadyForSpeech(Bundle p) { status.setText("سن رہا ہوں..."); }
-                      public void onBeginningOfSpeech() {}
-                      public void onRmsChanged(float v) {}
-                      public void onBufferReceived(byte[] b) {}
-                      public void onEndOfSpeech() {}
-                      public void onEvent(int t, Bundle p) {}
-                      public void onPartialResults(Bundle p) {}
-                      public void onError(int e) { status.setText("سمجھ نہیں آیا، دوبارہ بولیں"); }
-                      public void onResults(Bundle res) {
-                          ArrayList<String> list =
-                                  res.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-                          if (list != null && !list.isEmpty()) {
-                              handle(list.get(0));
-                          }
-                      }
-                  });
-                  Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
-                  i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                          RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-                  i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ur-PK");
-                  recognizer.startListening(i);
-              }
-
-              private void handle(String text) {
-                  heard.setText("آپ نے کہا: " + text);
-                  String lower = text.toLowerCase(Locale.ROOT);
-                  String reply = null;
-
-                  if (text.contains("واٹس") || lower.contains("whatsapp")) {
-                      reply = openApp("com.whatsapp", "واٹس ایپ");
-                  } else if (text.contains("فیس بک") || lower.contains("facebook")) {
-                      reply = openApp("com.facebook.katana", "فیس بک");
-                  } else if (text.contains("کس نے بنایا") || text.contains("کس نے تخلیق")) {
-                      reply = "مجھے امان اللہ ہالو نے بنایا ہے";
-                  }
-
-                  if (reply != null) {
-                      status.setText(reply);
-                      speak(reply);
-                  } else {
-                      askGemini(text);
-                  }
-              }
-
-              private void askGemini(final String text) {
-                  final String key = BuildConfig.GEMINI_KEY;
-                  if (key == null || key.isEmpty()) {
-                      status.setText("Gemini کی key نہیں ملی۔ GitHub Secret چیک کریں");
-                      return;
-                  }
-                  status.setText("سوچ رہا ہوں...");
-                  new Thread(new Runnable() {
-                      @Override
-                      public void run() {
-                          String out;
-                          try {
-                              JSONObject sys = new JSONObject().put("parts",
-                                      new JSONArray().put(new JSONObject().put("text", SYSTEM)));
-                              JSONObject user = new JSONObject().put("role", "user").put("parts",
-                                      new JSONArray().put(new JSONObject().put("text", text)));
-                              JSONObject body = new JSONObject()
-                                      .put("system_instruction", sys)
-                                      .put("contents", new JSONArray().put(user));
-
-                              URL url = new URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent");
-                              HttpURLConnection c = (HttpURLConnection) url.openConnection();
-                              c.setRequestMethod("POST");
-                              c.setRequestProperty("Content-Type", "application/json");
-                              c.setRequestProperty("x-goog-api-key", key);
-                              c.setConnectTimeout(15000);
-                              c.setReadTimeout(30000);
-                              c.setDoOutput(true);
-                              OutputStream os = c.getOutputStream();
-                              os.write(body.toString().getBytes("UTF-8"));
-                              os.close();
-
-                              int code = c.getResponseCode();
-                              if (code == 429) {
-                                  out = "آج کی مفت حد پوری ہو گئی، تھوڑی دیر بعد کوشش کریں";
-                              } else if (code >= 400) {
-                                  out = "AI سے رابطے میں خرابی آئی، کوڈ " + code;
-                              } else {
-                                  InputStream is = c.getInputStream();
-                                  Scanner sc = new Scanner(is, "UTF-8").useDelimiter("\\A");
-                                  String resp = sc.hasNext() ? sc.next() : "";
-                                  JSONObject r = new JSONObject(resp);
-                                  out = r.getJSONArray("candidates").getJSONObject(0)
-                                          .getJSONObject("content").getJSONArray("parts")
-                                          .getJSONObject(0).getString("text");
-                                  out = out.replace("*", "").replace("#", "").trim();
-                              }
-                          } catch (Exception e) {
-                              out = "انٹرنیٹ یا AI سے رابطہ نہیں ہو سکا";
-                          }
-                          final String result = out;
-                          runOnUiThread(new Runnable() {
-                              @Override
-                              public void run() {
-                                  status.setText(result);
-                                  speak(result);
-                              }
-                          });
-                      }
-                  }).start();
-              }
-
-              private String openApp(String pkg, String name) {
-                  Intent launch = getPackageManager().getLaunchIntentForPackage(pkg);
-                  if (launch != null) {
-                      startActivity(launch);
-                      return name + " کھول رہا ہوں";
-                  }
-                  return name + " اس فون میں موجود نہیں";
-              }
-
-              private void speak(String t) {
-                  if (ttsReady) {
-                      tts.speak(t, TextToSpeech.QUEUE_FLUSH, null, "amo");
-                  }
-              }
-
-              @Override
-              protected void onDestroy() {
-                  if (recognizer != null) recognizer.destroy();
-                  if (tts != null) { tts.stop(); tts.shutdown(); }
-                  super.onDestroy();
-              }
-          }
-          EOF
+          cp AndroidManifest.xml app/src/main/AndroidManifest.xml
+          cp ./*.java app/src/main/java/com/amoai/app/
 
       - name: Make colorful icon
         run: |
@@ -466,3 +190,9 @@ jobs:
         with:
           name: AMO-AI-APK
           path: app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v${{ github.run_number }}.${{ github.run_attempt }}" app/build/outputs/apk/debug/app-debug.apk --title "AMO AI v${{ github.run_number }}" --notes "AMO AI APK"
